@@ -67,6 +67,7 @@ endif()
 
 set(MICROPY_SOURCE_PORT
     main.c
+    rpmsg_tty.c
     help.c
     machine_i2c.c
     machine_spi.c
@@ -86,6 +87,7 @@ set(MICROPY_SOURCE_PORT
     mpthreadport.c
     zephyr_device_api_kind.c
     zephyr_pinctrl.c
+    pwm_debix.c
 )
 list(TRANSFORM MICROPY_SOURCE_PORT PREPEND ${MICROPY_PORT_DIR}/)
 

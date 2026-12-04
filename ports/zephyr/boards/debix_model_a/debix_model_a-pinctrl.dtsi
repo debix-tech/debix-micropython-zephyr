@@ -1,0 +1,29 @@
+/*
+ * Pin control for DEBIX Model A (i.MX8M Plus M7).
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+#include <nxp/nxp_imx/mimx8ml8dvnlz-pinctrl.dtsi>
+
+&pinctrl {
+	/* M7 console: UART4 on J2-17 / J2-19 */
+	uart4_default: uart4_default {
+		group0 {
+			pinmux = <&iomuxc_uart4_rxd_uart_rx_uart4_rx>,
+				 <&iomuxc_uart4_txd_uart_tx_uart4_tx>;
+			bias-pull-up;
+			slew-rate = "slow";
+			drive-strength = "x1";
+		};
+	};
+
+	/* Hardware PWM: PWM2_OUT on J2-36 (SPDIF_RX pad) */
+	pwm2_default: pwm2_default {
+		group0 {
+			pinmux = <&iomuxc_spdif_rx_pwm_out_pwm2_out>;
+			slew-rate = "fast";
+			drive-strength = "x2";
+		};
+	};
+};

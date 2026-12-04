@@ -78,6 +78,13 @@
 #define MICROPY_PY_MICROPYTHON_MEM_INFO (1)
 #define MICROPY_PY_MACHINE          (1)
 #define MICROPY_PY_MACHINE_INCLUDEFILE "ports/zephyr/modmachine.c"
+// Re-apply GPIO output levels that Linux clobbers via its whole-register
+// bgpio shadow writes (AMP setups sharing a GPIO bank with the A53).
+// The Linux gpio-mxc driver now does a hardware read-modify-write, so this
+// workaround can be disabled.
+#define MICROPY_PY_MACHINE_PIN_HOLD (0)
+// Debug aid: machine.mem32[...] register access (GPIO/IOMUXC inspection).
+#define MICROPY_PY_MACHINE_MEMX     (1)
 #define MICROPY_PY_MACHINE_I2C      (1)
 #define MICROPY_PY_MACHINE_I2C_TRANSFER_WRITE1 (1)
 #ifdef CONFIG_I2C_TARGET
@@ -95,7 +102,7 @@
 #define MICROPY_PY_MACHINE_UART     (1)
 #define MICROPY_PY_MACHINE_UART_INCLUDEFILE "ports/zephyr/machine_uart.c"
 #ifdef CONFIG_WATCHDOG
-#define MICROPY_PY_MACHINE_WDT      (1)
+#define MICROPY_PY_MACHINE_WDT      (0)
 #define MICROPY_PY_MACHINE_WDT_INCLUDEFILE  "ports/zephyr/machine_wdt.c"
 #endif
 #ifdef CONFIG_PWM

@@ -93,6 +93,14 @@ DT_FOREACH_STATUS_OKAY(micropython_heap, MICROPY_HEAP_DEFINE)
 
 #include "modmachine.h"
 #include "modzephyr.h"
+#include "rpmsg_tty.h"
+
+#if defined(CONFIG_PWM) && DT_HAS_COMPAT_STATUS_OKAY(fsl_imx27_pwm)
+/* The PWM driver is built into the application library; keep a reference so
+ * the linker pulls the object (and its device definition) into the image. */
+static const struct device *const __used mp_pwm_dev =
+    DEVICE_DT_GET(DT_INST(0, fsl_imx27_pwm));
+#endif
 
 static __noinit char heap[MICROPY_HEAP_SIZE];
 
@@ -147,6 +155,9 @@ int main(void) {
 
     init_zephyr();
     mp_hal_init();
+    // Start the RPMsg console transport (Linux: /dev/ttyRPMSG1024). Non-blocking,
+    // the endpoint is created from its own thread once the master is ready.
+    mpy_rpmsg_start();
 
 soft_reset:
     mp_cstack_init_with_sp_here(CONFIG_MAIN_STACK_SIZE);

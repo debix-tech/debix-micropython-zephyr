@@ -29,6 +29,7 @@
 #include "py/runtime.h"
 #include "py/stream.h"
 #include "src/zephyr_getchar.h"
+#include "rpmsg_tty.h"
 // Zephyr headers
 #include <zephyr/kernel.h>
 #include <zephyr/device.h>
@@ -54,6 +55,9 @@ uintptr_t mp_hal_stdio_poll(uintptr_t poll_flags) {
             ret |= MP_STREAM_POLL_RD;
         }
         #endif
+        if (mpy_rpmsg_available()) {
+            ret |= MP_STREAM_POLL_RD;
+        }
     }
     if (poll_flags & MP_STREAM_POLL_WR) {
         ret |= MP_STREAM_POLL_WR;
@@ -65,6 +69,11 @@ uintptr_t mp_hal_stdio_poll(uintptr_t poll_flags) {
 int mp_hal_stdin_rx_chr(void) {
     for (;;) {
         int _chr;
+        // RPMsg console (Linux /dev/ttyRPMSG1024) has priority when data is pending.
+        _chr = mpy_rpmsg_getchar();
+        if (_chr >= 0) {
+            return _chr;
+        }
         #ifdef CONFIG_MICROPY_GETCHAR_CONSOLE_SUBSYS
         _chr = console_getchar();
         #else
@@ -80,6 +89,8 @@ int mp_hal_stdin_rx_chr(void) {
 // Send string of given length
 mp_uint_t mp_hal_stdout_tx_strn(const char *str, mp_uint_t len) {
     mp_uint_t ret = len;
+    const char *rpmsg_str = str;
+    mp_uint_t rpmsg_len = len;
     #ifdef CONFIG_MICROPY_GETCHAR_CONSOLE_SUBSYS
     while (len--) {
         char c = *str++;
@@ -98,5 +109,7 @@ mp_uint_t mp_hal_stdout_tx_strn(const char *str, mp_uint_t len) {
         uart_poll_out(uart_console_dev, *str++);
     }
     #endif
+    // Mirror the console output to the RPMsg tty as well (no-op when not bound).
+    mpy_rpmsg_write(rpmsg_str, rpmsg_len);
     return ret;
 }

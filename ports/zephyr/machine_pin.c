@@ -45,6 +45,108 @@
 
 #include "machine_pin_related.c"
 
+#if MICROPY_PY_MACHINE_PIN_HOLD
+/*
+ * "Sticky" GPIO outputs.
+ *
+ * On i.MX8M the A53 side (Linux gpio-mxc/bgpio) writes the whole 32-bit GPIO
+ * DR register from a shadow value captured when the gpiochip was probed, so a
+ * Linux GPIO write anywhere in the same bank clears the bits that the M7
+ * drives.  Remember the level requested from MicroPython and re-apply it when
+ * the pad no longer matches.  The re-apply runs in a cooperative thread every
+ * millisecond, so the pin only glitches for a fraction of a millisecond after
+ * a Linux write to the same bank.
+ */
+#define MACHINE_PIN_HOLD_SLOTS (5)
+
+typedef struct {
+    const struct device *port;
+    uint32_t mask;
+    uint32_t level;
+} machine_pin_hold_t;
+
+static machine_pin_hold_t machine_pin_hold[MACHINE_PIN_HOLD_SLOTS];
+static bool machine_pin_hold_started;
+static struct k_thread machine_pin_hold_thread_data;
+K_THREAD_STACK_DEFINE(machine_pin_hold_stack, 1024);
+
+static void machine_pin_hold_apply(void) {
+    for (int i = 0; i < MACHINE_PIN_HOLD_SLOTS; i++) {
+        machine_pin_hold_t *h = &machine_pin_hold[i];
+        if (h->port == NULL) {
+            continue;
+        }
+        uint32_t mask = h->mask;
+        while (mask) {
+            int pin = __builtin_ctz(mask);
+            mask &= mask - 1;
+            int level = (h->level >> pin) & 1;
+            if (gpio_pin_get_raw(h->port, pin) != level) {
+                gpio_pin_set_raw(h->port, pin, level);
+            }
+        }
+    }
+}
+
+static void machine_pin_hold_thread(void *a, void *b, void *c) {
+    ARG_UNUSED(a);
+    ARG_UNUSED(b);
+    ARG_UNUSED(c);
+    for (;;) {
+        machine_pin_hold_apply();
+        k_msleep(1);
+    }
+}
+
+static void machine_pin_hold_set(const struct device *port, int pin, int level) {
+    if (port == NULL || pin < 0 || pin > 31) {
+        return;
+    }
+    for (int i = 0; i < MACHINE_PIN_HOLD_SLOTS; i++) {
+        if (machine_pin_hold[i].port == port || machine_pin_hold[i].port == NULL) {
+            machine_pin_hold[i].port = port;
+            machine_pin_hold[i].mask |= BIT(pin);
+            if (level) {
+                machine_pin_hold[i].level |= BIT(pin);
+            } else {
+                machine_pin_hold[i].level &= ~BIT(pin);
+            }
+            break;
+        }
+    }
+    if (!machine_pin_hold_started) {
+        machine_pin_hold_started = true;
+        k_thread_create(&machine_pin_hold_thread_data, machine_pin_hold_stack,
+            K_THREAD_STACK_SIZEOF(machine_pin_hold_stack),
+            machine_pin_hold_thread, NULL, NULL, NULL,
+            K_PRIO_COOP(1), 0, K_NO_WAIT);
+        k_thread_name_set(&machine_pin_hold_thread_data, "pin_hold");
+    }
+}
+
+static void machine_pin_hold_clear(const struct device *port, int pin) {
+    if (port == NULL || pin < 0 || pin > 31) {
+        return;
+    }
+    for (int i = 0; i < MACHINE_PIN_HOLD_SLOTS; i++) {
+        if (machine_pin_hold[i].port == port) {
+            machine_pin_hold[i].mask &= ~BIT(pin);
+            machine_pin_hold[i].level &= ~BIT(pin);
+        }
+    }
+}
+#else
+static inline void machine_pin_hold_set(const struct device *port, int pin, int level) {
+    (void)port;
+    (void)pin;
+    (void)level;
+}
+static inline void machine_pin_hold_clear(const struct device *port, int pin) {
+    (void)port;
+    (void)pin;
+}
+#endif
+
 typedef struct _machine_pin_irq_obj_t {
     mp_irq_obj_t base;
     struct _machine_pin_irq_obj_t *next;
@@ -112,6 +214,14 @@ static mp_obj_t machine_pin_obj_init_helper(machine_pin_obj_t *self, size_t n_ar
         mp_raise_ValueError(MP_ERROR_TEXT("I/O error"));
     } else if (ret) {
         mp_raise_ValueError(MP_ERROR_TEXT("couldn't configure pin"));
+    }
+
+    if ((mode & GPIO_OUTPUT) != 0) {
+        if (init != 0) {
+            machine_pin_hold_set(self->port, self->pin, init == GPIO_OUTPUT_INIT_HIGH);
+        }
+    } else {
+        machine_pin_hold_clear(self->port, self->pin);
     }
 
     return mp_const_none;
@@ -184,7 +294,9 @@ static mp_obj_t machine_pin_call(mp_obj_t self_in, size_t n_args, size_t n_kw, c
         int pin_val = gpio_pin_get_raw(self->port, self->pin);
         return MP_OBJ_NEW_SMALL_INT(pin_val);
     } else {
-        (void)gpio_pin_set_raw(self->port, self->pin, mp_obj_is_true(args[0]));
+        int level = mp_obj_is_true(args[0]);
+        (void)gpio_pin_set_raw(self->port, self->pin, level);
+        machine_pin_hold_set(self->port, self->pin, level);
         return mp_const_none;
     }
 }
@@ -204,6 +316,7 @@ static MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(machine_pin_value_obj, 1, 2, machine_
 static mp_obj_t machine_pin_off(mp_obj_t self_in) {
     machine_pin_obj_t *self = self_in;
     (void)gpio_pin_set_raw(self->port, self->pin, 0);
+    machine_pin_hold_set(self->port, self->pin, 0);
     return mp_const_none;
 }
 static MP_DEFINE_CONST_FUN_OBJ_1(machine_pin_off_obj, machine_pin_off);
@@ -211,6 +324,7 @@ static MP_DEFINE_CONST_FUN_OBJ_1(machine_pin_off_obj, machine_pin_off);
 static mp_obj_t machine_pin_on(mp_obj_t self_in) {
     machine_pin_obj_t *self = self_in;
     (void)gpio_pin_set_raw(self->port, self->pin, 1);
+    machine_pin_hold_set(self->port, self->pin, 1);
     return mp_const_none;
 }
 static MP_DEFINE_CONST_FUN_OBJ_1(machine_pin_on_obj, machine_pin_on);
@@ -280,7 +394,9 @@ static mp_uint_t machine_pin_ioctl(mp_obj_t self_in, mp_uint_t request, uintptr_
             return gpio_pin_get_raw(self->port, self->pin);
         }
         case MP_PIN_WRITE: {
-            return gpio_pin_set_raw(self->port, self->pin, arg);
+            int ret = gpio_pin_set_raw(self->port, self->pin, arg);
+            machine_pin_hold_set(self->port, self->pin, arg != 0);
+            return ret;
         }
     }
     return -1;

@@ -1,0 +1,6 @@
+# DEBIX Model A board Kconfig
+# SPDX-License-Identifier: Apache-2.0
+
+config BOARD_DEBIX_MODEL_A
+	select SOC_MIMX8ML8_M7 if BOARD_DEBIX_MODEL_A_MIMX8ML8_M7_DDR
+	select SOC_PART_NUMBER_MIMX8ML8DVNLZ

@@ -1,0 +1,6 @@
+# DEBIX Model A defconfig
+# SPDX-License-Identifier: Apache-2.0
+
+if BOARD_DEBIX_MODEL_A
+
+endif # BOARD_DEBIX_MODEL_A

@@ -1,0 +1,78 @@
+/*
+ * DEBIX Model A - i.MX8M Plus M7 (DDR image, remoteproc)
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+/dts-v1/;
+
+#include <nxp/imx/nxp_imx8ml_m7.dtsi>
+#include "debix_model_a-pinctrl.dtsi"
+
+/ {
+	model = "DEBIX Model A (i.MX8M Plus M7)";
+	compatible = "polyhex,debix-model-a";
+
+	chosen {
+		zephyr,flash = &ddr_code;
+		zephyr,sram = &ddr_sys;
+
+		zephyr,console = &uart4;
+		zephyr,shell-uart = &uart4;
+
+		/* RPMsg vring / resource table shared with the A53 */
+		zephyr,ipc_shm = &shram;
+		zephyr,ipc = &mailbox0;
+	};
+
+	shram: memory@55000000 {
+		compatible = "mmio-sram";
+		reg = <0x55000000 0x500000>;
+	};
+};
+
+&uart4 {
+	status = "okay";
+	current-speed = <115200>;
+	pinctrl-0 = <&uart4_default>;
+	pinctrl-names = "default";
+};
+
+&gpio1 {
+	status = "okay";
+};
+
+&gpio2 {
+	status = "okay";
+};
+
+&gpio3 {
+	status = "okay";
+};
+
+&gpio4 {
+	status = "okay";
+};
+
+&gpio5 {
+	status = "okay";
+};
+
+&mailbox0 {
+	status = "okay";
+};
+
+/* PWM2 on J2-36 (SPDIF_RX pad, ALT1 = PWM2_OUT) */
+&{/soc} {
+	pwm2: pwm@30670000 {
+		compatible = "fsl,imx27-pwm";
+		reg = <0x30670000 0x10000>;
+		interrupts = <82 0>;
+		prescaler = <4>;
+		#pwm-cells = <2>;
+		pinctrl-0 = <&pwm2_default>;
+		pinctrl-names = "default";
+		rdc = <0xf>;
+		status = "okay";
+	};
+};

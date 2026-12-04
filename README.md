@@ -1,227 +1,437 @@
-[![Unix CI badge](https://github.com/micropython/micropython/actions/workflows/ports_unix.yml/badge.svg)](https://github.com/micropython/micropython/actions?query=branch%3Amaster+event%3Apush) [![STM32 CI badge](https://github.com/micropython/micropython/actions/workflows/ports_stm32.yml/badge.svg)](https://github.com/micropython/micropython/actions?query=branch%3Amaster+event%3Apush) [![Docs CI badge](https://github.com/micropython/micropython/actions/workflows/docs.yml/badge.svg)](https://docs.micropython.org/) [![codecov](https://codecov.io/gh/micropython/micropython/branch/master/graph/badge.svg?token=I92PfD05sD)](https://codecov.io/gh/micropython/micropython)
+# DEBIX Model A · MicroPython on Zephyr
 
-The MicroPython project
-=======================
-<p align="center">
-  <img src="https://raw.githubusercontent.com/micropython/micropython/master/logo/upython-with-micro.jpg" alt="MicroPython Logo"/>
-</p>
+MicroPython port for **DEBIX Model A (i.MX8M Plus, A53 + M7)**.
 
-This is the MicroPython project, an implementation of Python 3.x for
-microcontrollers, embedded systems and other constrained platforms.
-You can find the official website at [micropython.org](http://www.micropython.org).
+Linux on the A53 loads the M7 firmware through `remoteproc`; the M7 runs Zephyr + MicroPython.
+The REPL is available on both **UART4** and the **RPMsg virtual tty** (`/dev/ttyRPMSG1024`), so
+`mpremote` can be used to enter the REPL, run Python scripts, and drive the GPIOs and hardware
+PWM on the J2 header.
 
-MicroPython implements the entire Python 3.4 syntax (including exceptions,
-`with`, `yield from`, etc., and additionally `async`/`await` keywords from
-Python 3.5 and some select features from later versions). The following core
-datatypes are provided: `str`(including basic Unicode support), `bytes`,
-`bytearray`, `tuple`, `list`, `dict`, `set`, `frozenset`, `array.array`,
-`collections.namedtuple`, classes and instances. Builtin modules include
-`os`, `sys`, `time`, `re`, and `struct`, etc. Some ports have support for
-`_thread` module (multithreading), `socket` and `ssl` for networking, and
-`asyncio`. Note that only a subset of Python 3 functionality is implemented
-for the data types and modules.
+> This repository is a branch of MicroPython's Zephyr port based on upstream `v1.30.0-preview`.
+> More DEBIX SoMs (e.g. i.MX93 M33) will be added; branches follow the MicroPython version and
+> are not tied to a specific SoC.
 
-MicroPython can execute scripts in textual source form (.py files) or from
-precompiled bytecode (.mpy files), in both cases either from an on-device
-filesystem or "frozen" into the MicroPython executable.
+---
 
-MicroPython also provides a set of MicroPython-specific modules to access
-hardware-specific functionality and peripherals such as GPIO, Timers, ADC,
-DAC, PWM, SPI, I2C, CAN, Bluetooth, and USB.
+## Table of contents
 
-Getting started
----------------
+- [Features](#features)
+- [Versions and support](#versions-and-support)
+- [Repository layout](#repository-layout)
+- [Prerequisites](#prerequisites)
+- [Getting the code](#getting-the-code)
+- [Build](#build)
+- [Deploy to the board](#deploy-to-the-board)
+- [Using MicroPython](#using-micropython)
+- [Examples](#examples)
+- [Pins and peripherals](#pins-and-peripherals)
+- [Notes](#notes)
+- [FAQ](#faq)
+- [License](#license)
 
-See the [online documentation](https://docs.micropython.org/) for the API
-reference and information about using MicroPython and information about how
-it is implemented.
+---
 
-We use [GitHub Discussions](https://github.com/micropython/micropython/discussions)
-as our forum, and [Discord](https://discord.gg/RB8HZSAExQ) for chat. These
-are great places to ask questions and advice from the community or to discuss your
-MicroPython-based projects.
+## Features
 
-For bugs and feature requests, please [raise an issue](https://github.com/micropython/micropython/issues/new/choose)
-and follow the templates there.
+- MicroPython port on **Zephyr 4.4.1** (NXP `nxp-v4.4.1.1`)
+- **Dual console**: UART4 (115200 8N1) and the RPMsg tty (`/dev/ttyRPMSG1024`) share one REPL
+- **mpremote support**: `mpremote connect /dev/ttyRPMSG1024`
+- **Hardware PWM**: PWM2 output on J2-36, available as `machine.PWM`
+- **GPIO**: 16 J2 pins that Linux does not claim are free for the M7
+- **DDR image with ROMSTART relocation**, matching how `imx_rproc` releases the M7 from ITCM 0x0
 
-For information about the [MicroPython pyboard](https://store.micropython.org/pyb-features),
-the officially supported board from the
-[original Kickstarter campaign](https://www.kickstarter.com/projects/214379695/micro-python-python-for-microcontrollers),
-see the [schematics and pinouts](http://github.com/micropython/pyboard) and
-[documentation](https://docs.micropython.org/en/latest/pyboard/quickref.html).
+## Versions and support
 
-MicroPython design values
--------------------------
+| Item | Version |
+|---|---|
+| Board | DEBIX Model A (i.MX8M Plus) |
+| Target | `debix_model_a/mimx8ml8/m7/ddr` (M7 core) |
+| MicroPython | `v1.30.0-preview` (`v1.30.0-preview-360-g7b24739d1`) |
+| Zephyr | NXP Zephyr **4.4.1**, tag `nxp-v4.4.1.1` |
+| Toolchain | Zephyr SDK **1.0.1** |
+| Python | 3.12 (with `jsonschema`) |
+| Console | `/dev/ttyRPMSG1024`, UART4 (J2-17/19) |
 
-"Perfection is achieved, not when there is nothing more to add, but when there
-is nothing left to take away." ―- Antoine de Saint-Exupéry.
+## Repository layout
 
-For its design and implementation, MicroPython aims to follow a set of values.
-Although not a strict set of rules, these values and principles serve as a
-useful guide for new and seasoned contributors, as well as maintainers.
+| Path | Description |
+|---|---|
+| `ports/zephyr/` | MicroPython Zephyr port (application entry) |
+| `ports/zephyr/boards/debix_model_a/` | DEBIX Model A board definition (board.yml, dts, pinctrl, defconfig) |
+| `ports/zephyr/boards/debix_model_a_mimx8ml8_m7_ddr.conf` | Application config (RPMsg, PWM, DDR boot) |
+| `ports/zephyr/pwm_debix.c` | i.MX8M hardware PWM driver (PWM2) |
+| `ports/zephyr/rpmsg_tty.c` / `.h` | RPMsg virtual tty transport |
+| `ports/zephyr/main.c` | Application entry (starts RPMsg, keeps the PWM device referenced) |
+| `ports/zephyr/mpconfigport.h` | MicroPython feature switches |
+| `py/`, `extmod/` | MicroPython core and extension modules |
 
-MicroPython is at heart a combination of "Micro" and "Python": it's about
-resource constrained systems running the Python programming language.  Both of
-these concepts balance off against each other in all parts of MicroPython's
-design and implementation.
+## Prerequisites
 
-The key concepts that focus the development of MicroPython are:
-- Minimalism: do lots with little.
-- Efficiency: engineering, build, execution, storage, power consumption.
-- Consistency: the whole system feels like it was designed at once.
+### Dependencies
 
-When using MicroPython, the Python language is used as the human interface to a
-system, giving fine control over the entities attached to that system.
-In a hardware setting, MicroPython aims to give the user a bare-metal feeling:
-one should feel like they have complete control over the system, with very
-little between the programmer and the physical world.
+| Tool | Version | Purpose |
+|---|---|---|
+| git | any recent version | Clone the repository |
+| CMake | >= 3.20 | Generate the build system |
+| Ninja | >= 1.10 | Build |
+| Python | 3.12 | Zephyr build scripts |
+| west | >= 1.2 | Manage the Zephyr workspace |
+| jsonschema | >= 4 | Parse `board.yml` (required) |
+| Zephyr SDK | 1.0.1 | `arm-zephyr-eabi` cross compiler |
 
-MicroPython recognises that systems can be very complex.  The existing Python
-libraries in combination with the MicroPython-specific libraries provide a
-user-friendly way to harness the complexity of a system.
+### Ubuntu
 
-Python language compatibility is very important to MicroPython, and at first
-glance MicroPython should look just like regular Python.  In the first instance,
-most Python scripts should run unchanged on MicroPython, even on devices with very
-tight resources.  Beyond that, there are ways to extend MicroPython if needed to
-better match Python.  The provided built-in modules are an efficient subset of
-the corresponding Python ones, without duplication of functionality, and allow
-extension in Python if needed.
+```sh
+sudo apt update
+sudo apt install -y git cmake ninja-build python3 python3-pip python3-venv
 
-Contributing
-------------
+python3 -m venv ~/zephyr-venv
+source ~/zephyr-venv/bin/activate
+pip install west jsonschema
 
-MicroPython is an open-source project and welcomes contributions. To be
-productive, please be sure to follow the
-[Contributors' Guidelines](https://github.com/micropython/micropython/wiki/ContributorGuidelines)
-and the [Code Conventions](https://github.com/micropython/micropython/blob/master/CODECONVENTIONS.md).
-Note that MicroPython is licenced under the MIT license, and all contributions
-should follow this license.
+# Zephyr SDK 1.0.1: download from the releases page, extract, then run setup.sh
+# https://github.com/zephyrproject-rtos/sdk-ng/releases/tag/v1.0.1
+tar xf zephyr-sdk-1.0.1_linux-x86_64.tar.xz -C ~
+~/zephyr-sdk-1.0.1/setup.sh
+```
 
-About this repository
----------------------
+### Windows
 
-This repository contains the following components:
-- [py/](py/) -- the core Python implementation, including compiler, runtime, and
-  core library.
-- [mpy-cross/](mpy-cross/) -- the MicroPython cross-compiler which is used to turn scripts
-  into precompiled bytecode.
-- [ports/](ports/) -- platform-specific code for the various ports and architectures that MicroPython runs on.
-- [lib/](lib/) -- submodules for external dependencies.
-- [tests/](tests/) -- test framework and test scripts.
-- [docs/](docs/) -- user documentation in Sphinx reStructuredText format. This is used to generate the [online documentation](http://docs.micropython.org).
-- [extmod/](extmod/) -- additional (non-core) modules implemented in C.
-- [tools/](tools/) -- various tools, including the pyboard.py module.
-- [examples/](examples/) -- a few example Python scripts.
+```powershell
+winget install Git.Git
+winget install Kitware.CMake
+winget install Ninja-build.Ninja
+winget install Python.Python.3.12
 
-"make" is used to build the components, or "gmake" on BSD-based systems.
-You will also need bash, gcc, and Python 3.3+ available as the command `python3`.
-Some ports (rp2 and esp32) additionally use CMake.
+py -3.12 -m pip install west jsonschema
+$env:ZEPHYR_SDK_INSTALL_DIR = "C:\zephyr-sdk-1.0.1"
+```
 
-Supported platforms & architectures
------------------------------------
+Verify the toolchain:
 
-MicroPython runs on a wide range of microcontrollers, as well as on Unix-like
-(including Linux, BSD, macOS, WSL) and Windows systems.
+```sh
+git --version
+cmake --version
+ninja --version
+west --version
+python -c "import jsonschema; print('jsonschema ok')"
+```
 
-Microcontroller targets can be as small as 256kiB flash + 16kiB RAM, although
-devices with at least 512kiB flash + 128kiB RAM allow a much more
-full-featured experience.
+> `jsonschema` is not optional: Zephyr 4.4 imports it while scanning `board.yml`. Without it the
+> board directory is ignored and the build eventually fails with `board not found`.
 
-The [Unix](ports/unix) and [Windows](ports/windows) ports allow both
-development and testing of MicroPython itself, as well as providing
-lightweight alternative to CPython on these platforms (in particular on
-embedded Linux systems).
+## Getting the code
 
-Over twenty different MicroPython ports are provided in this repository,
-split across three
-[MicroPython Support Tiers](https://docs.micropython.org/en/latest/develop/support_tiers.html).
+```sh
+# 1. Main repository
+git clone https://github.com/debix-tech/debix-micropython-zephyr.git
+cd debix-micropython-zephyr
 
-Tier 1 Ports
-============
+# 2. NXP Zephyr dependency (next to the main repository)
+cd ..
+west init -m https://github.com/nxp-zephyr/nxp-zephyr --mr nxp-v4.4.1.1 nxp_zephyr
+cd nxp_zephyr
+west update
+cd ../debix-micropython-zephyr
+```
 
-👑 Ports in [Tier 1](https://docs.micropython.org/en/latest/develop/support_tiers.html)
-are mature and have the most active development, support and testing:
+Layout:
 
-| Port                     | Target                                                                                 | Quick Reference                                                      |
-|--------------------------|----------------------------------------------------------------------------------------|----------------------------------------------------------------------|
-| [esp32](ports/esp32)*    | Espressif ESP32 SoCs (ESP32, ESP32S2, ESP32S3, ESP32C3, ESP32C6)                       | [here](https://docs.micropython.org/en/latest/esp32/quickref.html)   |
-| [mimxrt](ports/mimxrt)   | NXP m.iMX RT                                                                           | [here](https://docs.micropython.org/en/latest/mimxrt/quickref.html)  |
-| [rp2](ports/rp2)         | Raspberry Pi RP2040 and RP2350                                                         | [here](https://docs.micropython.org/en/latest/rp2/quickref.html)     |
-| [samd](ports/samd)       | Microchip (formerly Atmel) SAMD21 and SAMD51                                           | [here](https://docs.micropython.org/en/latest/samd/quickref.html)    |
-| [stm32](ports/stm32)     | STMicroelectronics STM32 MCUs (F0, F4, F7, G0, G4, H5, H7, L0, L1, L4, N6, WB, WL)     | [here](https://docs.micropython.org/en/latest/pyboard/quickref.html) |
-| [unix](ports/unix)       | Linux, BSD, macOS, WSL                                                                 | [here](https://docs.micropython.org/en/latest/unix/quickref.html)    |
-| [windows](ports/windows) | Microsoft Windows                                                                      | [here](https://docs.micropython.org/en/latest/unix/quickref.html)    |
+```text
+workspace/
+├── debix-micropython-zephyr/     # this repository
+│   └── ports/zephyr/
+└── nxp_zephyr/                  # Zephyr workspace created by west
+    ├── zephyr/                  # ZEPHYR_BASE points here
+    └── modules/
+```
 
-An asterisk indicates that the port has ongoing financial support from the vendor.
+> `west update` downloads several GB; make sure you have network access and about 15 GB of free
+> disk space. Submodules are not required to build the M7 firmware (frozen modules are disabled).
 
-Tier 2 Ports
-============
+## Build
 
-✔ Ports in [Tier 2](https://docs.micropython.org/en/latest/develop/support_tiers.html)
-are less mature and less actively developed and tested than Tier 1, but
-still fully supported:
+### 1. Set the environment
 
-| Port                             | Target                                                      | Quick Reference                                                         |
-|----------------------------------|-------------------------------------------------------------|-------------------------------------------------------------------------|
-| [alif](ports/alif)               | Alif Semiconductor Ensemble MCUs (E3, E7)                   |                                                                         |
-| [embed](ports/embed)             | Generates a set of .c/.h files for embedding into a project |                                                                         |
-| [nrf](ports/nrf)                 | Nordic Semiconductor nRF51 and nRF52                        |                                                                         |
-| [psoc-edge](ports/psoc-edge)     | Infineon PSOC™ Edge                                         | [here](https://docs.micropython.org/en/latest/psoc-edge/quickref.html)  |
-| [renesas-ra](ports/renesas-ra)   | Renesas RA family                                           | [here](https://docs.micropython.org/en/latest/renesas-ra/quickref.html) |
-| [webassembly](ports/webassembly) | Emscripten port targeting browsers and NodeJS               |                                                                         |
-| [zephyr](ports/zephyr)           | Zephyr RTOS                                                 | [here](https://docs.micropython.org/en/latest/zephyr/quickref.html)     |
+Linux:
 
-Tier 3 Ports
-============
+```sh
+export ZEPHYR_BASE=$PWD/../nxp_zephyr/zephyr
+export ZEPHYR_SDK_INSTALL_DIR=$HOME/zephyr-sdk-1.0.1
+export ZEPHYR_TOOLCHAIN_VARIANT=zephyr
+```
 
-Ports in [Tier 3](https://docs.micropython.org/en/latest/develop/support_tiers.html)
-are built in CI but not regularly tested by the MicroPython maintainers:
+Windows PowerShell:
 
-| Port                       | Target                                                            | Quick Reference                                                         |
-|----------------------------|-------------------------------------------------------------------|-------------------------------------------------------------------------|
-| [cc3200](ports/cc3200)     | Texas Instruments CC3200                                          | [For WiPy](https://docs.micropython.org/en/latest/wipy/quickref.html)   |
-| [esp8266](ports/esp8266)   | Espressif ESP8266 SoC                                             | [here](https://docs.micropython.org/en/latest/esp8266/quickref.html)    |
-| [pic16bit](ports/pic16bit) | Microchip PIC 16-bit                                              |                                                                         |
+```powershell
+$env:ZEPHYR_BASE = "D:\work\nxp_zephyr\zephyr"
+$env:ZEPHYR_SDK_INSTALL_DIR = "C:\zephyr-sdk-1.0.1"
+$env:ZEPHYR_TOOLCHAIN_VARIANT = "zephyr"
+```
 
-Additional Ports
-================
+### 2. Configure
 
-In addition to the above there is a Tier M containing ports that are used
-primarily for maintenance, development and testing:
+Linux (run from the repository root):
 
-- The ["bare-arm"](ports/bare-arm) port is an example of the absolute minimum
-  configuration that still includes the compiler, and is used to keep track
-  of the code size of the core runtime and VM.
+```sh
+cmake -GNinja -B build -S ports/zephyr \
+  -DBOARD=debix_model_a/mimx8ml8/m7/ddr \
+  -DBOARD_ROOT=$PWD/ports/zephyr \
+  -DZEPHYR_SDK_INSTALL_DIR=$ZEPHYR_SDK_INSTALL_DIR \
+  -DPython3_EXECUTABLE=$(which python)
+```
 
-- The ["minimal"](ports/minimal) port provides an example of a very basic
-  MicroPython port and can be compiled as both a standalone Linux binary as
-  well as for ARM Cortex-M4. Start with this if you want to port MicroPython
-  to another microcontroller.
+Windows:
 
-- The [qemu](ports/qemu) port is a QEMU-based emulated target for Cortex-A,
-  Cortex-M, RISC-V 32-bit, RISC-V 64-bit, and PowerPC 64-bit architectures.
+```powershell
+cmake -GNinja -B build -S ports/zephyr `
+  -DBOARD=debix_model_a/mimx8ml8/m7/ddr `
+  -DBOARD_ROOT="$PWD\ports\zephyr" `
+  -DZEPHYR_SDK_INSTALL_DIR="$env:ZEPHYR_SDK_INSTALL_DIR" `
+  -DPython3_EXECUTABLE="C:\Python312\python.exe"
+```
 
-The MicroPython cross-compiler, mpy-cross
------------------------------------------
+> `BOARD_ROOT` points to the `ports/zephyr` directory itself (the board definition lives under
+> its `boards/` subdirectory), not to the `boards` subdirectory.
 
-Most ports require the [MicroPython cross-compiler](mpy-cross) to be built
-first.  This program, called mpy-cross, is used to pre-compile Python scripts
-to .mpy files which can then be included (frozen) into the
-firmware/executable for a port.  To build mpy-cross use:
+### 3. Build
 
-    $ cd mpy-cross
-    $ make
+```sh
+ninja -C build
+```
 
-External dependencies
----------------------
+A successful build ends with:
 
-The core MicroPython VM and runtime has no external dependencies, but a given
-port might depend on third-party drivers or vendor HALs. This repository
-includes [several submodules](lib/) linking to these external dependencies.
-Before compiling a given port, use
+```text
+Generating files from .../build/zephyr/zephyr.elf for board: debix_model_a/mimx8ml8/m7/ddr
+```
 
-    $ cd ports/name
-    $ make submodules
+Artifacts:
 
-to ensure that all required submodules are initialised.
+| File | Description |
+|---|---|
+| `build/zephyr/zephyr.elf` | Final firmware (about 5.27 MB, loaded by remoteproc) |
+| `build/zephyr/zephyr.map` | Symbol table / memory layout |
+
+> The board config disables `CONFIG_BUILD_OUTPUT_BIN`, so no `zephyr.bin` is produced. Use
+> `zephyr.elf`.
+
+### Build with west (optional)
+
+```sh
+cd nxp_zephyr
+west build -b debix_model_a/mimx8ml8/m7/ddr \
+  -s ../debix-micropython-zephyr/ports/zephyr \
+  -d ../debix-micropython-zephyr/build \
+  -- -DBOARD_ROOT=../debix-micropython-zephyr/ports/zephyr
+```
+
+## Deploy to the board
+
+### 1. Make sure the RPMsg DTBO is active
+
+RPMsg depends on `imx8mp-debix-rpmsg.dtbo`, which U-Boot applies **at boot time** (it reads
+`overlays=` from `/boot/debix.cfg`). A running Linux cannot apply it at runtime.
+
+```sh
+cat /boot/debix.cfg                  # should contain: overlays= imx8mp-debix-rpmsg.dtbo
+ls /proc/device-tree/reserved-memory # should list vdev0vring0/1, vdevbuffer, rsc-table
+cat /sys/class/remoteproc/remoteproc0/name
+```
+
+### 2. Load the rpmsg tty driver
+
+```sh
+modprobe imx_rpmsg_tty
+ls -l /dev/ttyRPMSG1024
+```
+
+> When the module is loaded you may see the M7 print `hello world!`. That is output left over
+> from a previous M7 session in the vring / TX queue, flushed when the Linux tty driver binds.
+> It is harmless and does not affect subsequent use.
+
+### 3. Start the M7 firmware
+
+```sh
+cp build/zephyr/zephyr.elf /lib/firmware/
+echo stop  > /sys/class/remoteproc/remoteproc0/state
+echo zephyr.elf > /sys/class/remoteproc/remoteproc0/firmware
+echo start > /sys/class/remoteproc/remoteproc0/state
+```
+
+Verify:
+
+```sh
+cat /sys/class/remoteproc/remoteproc0/state   # running
+dmesg | tail -10
+```
+
+UART4 (115200 8N1, J2-17/19) prints the Zephyr boot log and the MicroPython banner:
+
+```text
+MicroPython v1.30.0-preview.360.g7b24739d1 on ...; zephyr-debix_model_a with mimx8ml8
+```
+
+## Using MicroPython
+
+### REPL
+
+```sh
+mpremote connect /dev/ttyRPMSG1024
+```
+
+Once you see `>>>` you are in the REPL. Useful keys:
+
+| Key | Action |
+|---|---|
+| `Ctrl-C` | Interrupt the running program, back to `>>>` |
+| `Ctrl-D` | Soft reset (prints the banner again) |
+| `Ctrl-E` | Paste mode; paste multiple lines, then `Ctrl-D` to execute |
+
+You can also connect a USB-TTL adapter to J2-17/19 and use the same REPL on UART4 (do not type
+on both consoles at the same time).
+
+### Run scripts
+
+```sh
+# Save the examples below as blink.py / pwm.py first
+mpremote connect /dev/ttyRPMSG1024 run blink.py
+mpremote connect /dev/ttyRPMSG1024 exec "print('hello from M7')"
+```
+
+- `print()` output appears on both UART4 and the RPMsg tty;
+- when the script ends you are back in the REPL, and `mpremote` triggers a soft reset and prints
+  the banner;
+- exceptions print a traceback; press `Ctrl-C` to stop an endless loop.
+
+## Examples
+
+### GPIO blink (J2-36)
+
+```python
+from machine import Pin
+import time
+
+led = Pin(("gpio5", 4), Pin.OUT, value=0)
+
+for _ in range(10):
+    led.value(1)
+    time.sleep_ms(500)
+    led.value(0)
+    time.sleep_ms(500)
+
+led.value(0)
+print("done")
+```
+
+Hardware behaviour: the LED is on for 0.5 s and off for 0.5 s, 10 times.
+
+### Hardware PWM (J2-36 / PWM2_OUT)
+
+```python
+from machine import PWM
+import time
+
+pwm = PWM(("pwm2", 0), freq=1000, duty_u16=32768)   # 1 kHz, 50%
+print("hardware PWM on J2-36: 1 kHz, 50% duty")
+time.sleep_ms(3000)
+
+for d in (0, 8192, 16384, 32768, 49152, 65535):
+    pwm.duty_u16(d)
+    print("duty_u16 =", d)
+    time.sleep_ms(600)
+
+pwm.freq(200)
+pwm.duty_u16(32768)
+time.sleep_ms(2000)
+
+pwm.deinit()
+print("done")
+```
+
+Hardware behaviour: the LED is at half brightness, then brightness follows the duty cycle, then
+the frequency switches to 200 Hz, and `deinit()` turns the output off.
+
+## Pins and peripherals
+
+J2 pins the M7 can control directly (not claimed by Linux):
+
+| J2 | Default function | MicroPython | Available |
+|---|---|---|---|
+| 29 | GPIO1_IO11 | `Pin(("gpio1", 11))` | GPIO |
+| 30 | GPIO1_IO12 | `Pin(("gpio1", 12))` | GPIO |
+| 32 | GPIO1_IO13 | `Pin(("gpio1", 13))` | GPIO |
+| 13 | UART3_RXD | `Pin(("gpio5", 26))` | GPIO |
+| 15 | UART3_TXD | `Pin(("gpio5", 27))` | GPIO |
+| 22 | ECSPI2_SS0 | `Pin(("gpio5", 13))` | GPIO |
+| 24 | ECSPI2_MOSI | `Pin(("gpio5", 11))` | GPIO |
+| 26 | ECSPI2_MISO | `Pin(("gpio5", 12))` | GPIO |
+| 28 | ECSPI2_SCLK | `Pin(("gpio5", 10))` | GPIO |
+| 34 | SPDIF_TX | `Pin(("gpio5", 3))` | GPIO / PWM3_OUT |
+| 36 | SPDIF_RX | `Pin(("gpio5", 4))` / `PWM(("pwm2", 0))` | GPIO / hardware PWM2 |
+| 25 | I2C6_SCL | `Pin(("gpio3", 19))` | GPIO |
+| 27 | I2C6_SDA | `Pin(("gpio3", 20))` | GPIO |
+| 31 | CAN1_TXD | `Pin(("gpio3", 22))` | GPIO |
+| 33 | CAN1_RXD | `Pin(("gpio3", 23))` | GPIO |
+| 38 | GPIO3_IO21 | `Pin(("gpio3", 21))` | GPIO / PWM2_OUT |
+
+Do not use pins claimed by Linux: J2-9/11 (UART2), J2-21/23 (I2C4), J2-14/16/18/20 (SPI1),
+J2-35/37 (CAN2). J2-17/19 are the M7 console and cannot be used as GPIO.
+
+> J2-36 is shared between GPIO and hardware PWM: after using `Pin`, the next PWM update
+> re-applies the pinmux and takes the pad back for PWM.
+
+## Notes
+
+### Build
+
+1. Zephyr SDK must be **1.0.1**; older versions fail during linking or on headers.
+2. Python must have `jsonschema`, otherwise `board.yml` scanning fails with `board not found`.
+3. `BOARD_ROOT` points to `ports/zephyr`, not to its `boards` subdirectory.
+4. A device tree change re-runs CMake; `ZEPHYR_BASE` must be set at that point or the build fails
+   with Zephyr version `unknown`.
+5. Do not enable `CONFIG_BUILD_OUTPUT_BIN`: the DDR layout makes the bin about 2 GiB.
+6. Keep `CONFIG_ROMSTART_RELOCATION_ROM`: `imx_rproc` releases the M7 from ITCM 0x0.
+7. Keep `pwm_debix.c`, `CONFIG_PWM_IMX=n`, and the `__used` reference to the PWM device in
+   `main.c`.
+8. The board config file name must match `BOARD` (`debix_model_a_mimx8ml8_m7_ddr.conf`).
+
+### Runtime
+
+- Linux needs the `gpio-mxc` read-modify-write patch, otherwise A53 GPIO writes overwrite M7
+  output (the LED only flashes once).
+- Do not enable pads or controllers that conflict with the M7 (see the table above).
+- UART4 and RPMsg share one REPL; do not type on both consoles, and use only one `mpremote`
+  session per tty.
+- With the current firmware, M7 access to the I2C controllers hangs; do not use them.
+- `stop`/`start` of the M7 recreates the tty node; a running `mpremote` session disconnects and
+  must be reconnected.
+
+## FAQ
+
+| Symptom | Cause | Fix |
+|---|---|---|
+| `No module named 'jsonschema'` | Python dependency missing | `pip install jsonschema`, and point `-DPython3_EXECUTABLE` at it |
+| `Could not find ... package "Zephyr" ... version: unknown` | CMake re-ran without `ZEPHYR_BASE` | Set the environment variable and retry |
+| `board 'debix_model_a/...' not found` | Wrong `BOARD_ROOT` or missing board directory | Point it to `ports/zephyr` |
+| No `/dev/ttyRPMSG1024` | Module not loaded / M7 not running / DTBO missing | `modprobe imx_rpmsg_tty`; check remoteproc and reserved-memory |
+| `device pwm2 not found` | Firmware is not from this repository | Rebuild and flash `zephyr.elf` |
+| LED flashes once and goes off | Kernel lacks the `gpio-mxc` patch | Use a patched kernel |
+| `hello world` appears on `modprobe` | Stale vring data replay | Expected; ignore it |
+| `Permission denied` opening the tty | User not in the `dialout` group | `sudo` or `usermod -aG dialout <user>` |
+
+## Version and checks
+
+| Item | Value |
+|---|---|
+| MicroPython | `v1.30.0-preview` (`v1.30.0-preview-360-g7b24739d1`) |
+| Zephyr | NXP Zephyr 4.4.1 (`nxp-v4.4.1.1`) |
+| Zephyr manifest commit | `e5a841432a6262089eabb237e6f0f2eb87f81091` |
+| Toolchain | Zephyr SDK 1.0.1 |
+| Target | `debix_model_a/mimx8ml8/m7/ddr` |
+| Console | `/dev/ttyRPMSG1024`, UART4 115200 8N1 |
+
+## License
+
+This repository is based on [MicroPython](https://github.com/micropython/micropython) and is
+distributed under the MIT License. See [LICENSE](LICENSE).
